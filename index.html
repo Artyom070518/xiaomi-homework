@@ -318,7 +318,7 @@ body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;backgr
       </div>
       <div class="progress-detail" style="margin-top:4px">
         <span id="sunshineEarned">☀️ 今日获得 0 阳光</span>
-        <span class="family-status offline" id="familyStatus" onclick="CloudSync.showSetupUI()" style="display:none">☁️ 未同步</span>
+        <span class="family-status offline" id="familyStatus" onclick="CloudSync.showDiag()" style="display:none">☁️ 未同步</span>
       </div>
     </div>
   </div>
@@ -483,6 +483,12 @@ var CloudSync=(function(){
 
   // GitHub token — 用户需要手动创建（仅 gist 权限），存入 localStorage
   // Token 创建链接: https://github.com/settings/tokens/new?scopes=gist&description=xiaomi-homework-sync
+  var _lastPushOk=null;
+  var _lastPullOk=null;
+  var _lastError='';
+  var _lastPushAt=0;
+  var _lastPullAt=0;
+
   function getToken(){
     return localStorage.getItem(KEY_TOKEN)||'';
   }
@@ -514,13 +520,15 @@ var CloudSync=(function(){
       if(r.status===401)throw new Error('Token 已过期，请更新 GitHub Token');
       throw new Error('创建失败('+r.status+')，请检查网络');
     }
-    var j=await r.json();
-    var gistId=j.id;
-    localStorage.setItem(KEY_GIST,gistId);
-    setLastSync(Date.now());
-    // 首次创建后立即推送本地数据
-    await push();
-    return gistId;
+      var j=await r.json();
+      var gistId=j.id;
+      localStorage.setItem(KEY_GIST,gistId);
+      setLastSync(Date.now());
+      _lastPushOk=true;_lastPullOk=true;_lastError='';
+      // 首次创建后立即推送本地数据
+      await push();
+      return gistId;
+    }catch(e){_lastError=e.message||'创建异常';throw e}
   }
 
   // 加入家庭 = 通过 Gist ID 读取并验证
@@ -587,8 +595,9 @@ var CloudSync=(function(){
         }
       }
       setLastSync(Date.now());
+      _lastPullOk=true;_lastPullAt=Date.now();_lastError='';
       return merged;
-    }catch(e){console.log('Pull err:',e);return false}
+    }catch(e){console.log('Pull err:',e);_lastPullOk=false;_lastError=e.message||'拉取异常';return false}
   }
 
   // 推送本地数据到云端（需要 token 写入）
@@ -638,13 +647,15 @@ var CloudSync=(function(){
       });
       if(!r.ok){
         if(r.status===401)console.log('Push: token expired');
+        _lastPushOk=false;_lastError='推送失败('+r.status+')';
         _isSyncing=false;
         return false;
       }
       setLastSync(Date.now());
+      _lastPushOk=true;_lastPushAt=Date.now();_lastError='';
       _isSyncing=false;
       return true;
-    }catch(e){console.log('Push err:',e);_isSyncing=false;return false}
+    }catch(e){console.log('Push err:',e);_lastPushOk=false;_lastError=e.message||'推送异常';_isSyncing=false;return false}
   }
 
   var _onDataMerged=null;
@@ -656,6 +667,7 @@ var CloudSync=(function(){
       var merged=await pull();
       if(merged&&_onDataMerged)_onDataMerged();
       await push();
+      updateStatusUI();
     }catch(e){}
   }
 
@@ -672,7 +684,7 @@ var CloudSync=(function(){
 
   async function forceSync(){
     if(!isConfigured())return false;
-    var merged=await pull();await push();
+    var merged=await pull();await push();updateStatusUI();
     return merged;
   }
 
@@ -746,11 +758,39 @@ var CloudSync=(function(){
 
   function updateStatusUI(){
     var el=$('familyStatus');if(!el)return;
-    if(isConfigured()){
-      el.style.display='inline-flex';el.className='family-status';el.innerHTML='<span class="sync-indicator synced"></span> ☁️ 已同步';
-    }else{
+    if(!isConfigured()){
       el.style.display='inline-flex';el.className='family-status offline';el.innerHTML='<span class="sync-indicator"></span> ☁️ 未同步';
+      return;
     }
+    el.style.display='inline-flex';
+    // 最近10秒内 push/pull 都成功才算真正同步
+    var now=Date.now();
+    var pushOk=_lastPushOk!==false && (now-_lastPushAt<30000);
+    var pullOk=_lastPullOk!==false && (now-_lastPullAt<30000);
+    if(pushOk||pullOk){
+      el.className='family-status';el.innerHTML='<span class="sync-indicator synced"></span> ☁️ 已同步';
+    }else if(_lastPushOk===false||_lastPullOk===false){
+      el.className='family-status offline';el.innerHTML='<span class="sync-indicator"></span> ☁️ 同步失败';
+    }else{
+      // 尚未验证过同步状态
+      el.className='family-status';el.innerHTML='<span class="sync-indicator synced"></span> ☁️ 已同步';
+    }
+  }
+
+  function showDiag(){
+    var html='<h2>☁️ 同步诊断</h2>'+
+      '<div style="font-size:13px;line-height:1.7;color:var(--text-m);margin:12px 0">'+
+      '<b>家庭码:</b> '+(getGistId()||'未设置')+'<br>'+
+      '<b>Token:</b> '+(hasToken()?'已保存':'未保存')+'<br>'+
+      '<b>上次拉取:</b> '+(_lastPullAt?new Date(_lastPullAt).toLocaleTimeString():'无')+' '+(_lastPullOk===true?'✅':_lastPullOk===false?'❌':'—')+'<br>'+
+      '<b>上次推送:</b> '+(_lastPushAt?new Date(_lastPushAt).toLocaleTimeString():'无')+' '+(_lastPushOk===true?'✅':_lastPushOk===false?'❌':'—')+'<br>'+
+      '<b>最近错误:</b> <span style="color:var(--danger)">'+(_lastError||'无')+'</span><br>'+
+      '<b>设备ID:</b> '+getDeviceId()+'<br>'+
+      '</div>'+
+      '<button class="btn-family btn-family-create" onclick="CloudSync.forceSync().then(function(m){CloudSync.updateStatusUI();toast(m?\'已同步最新数据\':\'同步完成，无新数据\')})" style="margin-bottom:8px">🔄 立即同步</button>'+
+      '<button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">关闭</button>';
+    $('familySetupCard').innerHTML=html;
+    $('familySetup').style.display='flex';
   }
 
   return{
@@ -759,7 +799,7 @@ var CloudSync=(function(){
     pull:pull,push:push,sync:sync,forceSync:forceSync,
     startAutoSync:startAutoSync,stopAutoSync:stopAutoSync,leaveFamily:leaveFamily,
     onDataMerged:onDataMerged,
-    showSetupUI:showSetupUI,updateStatusUI:updateStatusUI
+    showSetupUI:showSetupUI,updateStatusUI:updateStatusUI,showDiag:showDiag
   }
 })();
 
