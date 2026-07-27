@@ -847,7 +847,11 @@ var Tasks=(function(){
   }
   function getAllTasks(date){
     var d=Store.get(date);var tasks=[];
-    for(var i=0;i<LIST.length;i++){var td=d.tasks[LIST[i].id];tasks.push({id:LIST[i].id,name:LIST[i].name,icon:LIST[i].icon,iconBg:LIST[i].iconBg,status:td.status,aiScore:td.aiScore,aiReview:td.aiReview,carry:false})}
+    for(var i=0;i<LIST.length;i++){
+      var td=d.tasks[LIST[i].id];
+      if(!td)td={status:'not_started',photos:[]};
+      tasks.push({id:LIST[i].id,name:LIST[i].name,icon:LIST[i].icon,iconBg:LIST[i].iconBg,status:td.status||'not_started',aiScore:td.aiScore||0,aiReview:td.aiReview,carry:false})
+    }
     if(d.carryOvers&&d.carryOvers.length>0){for(var j=0;j<d.carryOvers.length;j++)tasks.push(d.carryOvers[j])}
     return tasks;
   }
@@ -1199,14 +1203,16 @@ var UI=(function(){
   function buildTaskHtml(tasks,role){
     var html='';
     for(var i=0;i<tasks.length;i++){
-      var t=tasks[i];var st=t.status;
+      var t=tasks[i];if(!t)continue;
+      var st=t.status||'not_started';
       if(role==='teacher'&&st!=='submitted')continue;
       if(role==='parent'&&st!=='teacher_reviewed'&&st!=='approved')continue;
       var isCarry=t.carry||false;
       var bd=badgeMap[st]||badgeMap['not_started'];
+      var icon=t.icon||'📄';var iconBg=t.iconBg||'type-word';var name=t.name||'作业';
       html+='<div class="task-item '+st+'" data-task="'+t.id+'" data-carry="'+(isCarry?'1':'0')+'">';
-      html+='<div class="task-item-icon '+t.iconBg+'">'+t.icon+'</div>';
-      html+='<div class="task-item-info"><div class="task-item-name">'+t.name+'</div><div class="task-item-desc">'+descMap[st]+'</div>';
+      html+='<div class="task-item-icon '+iconBg+'">'+icon+'</div>';
+      html+='<div class="task-item-info"><div class="task-item-name">'+name+'</div><div class="task-item-desc">'+descMap[st]+'</div>';
       if(t.aiScore>0)html+='<div class="task-item-ai">⭐ AI评分 '+t.aiScore+'/5</div>';
       html+='</div>';
       html+='<span class="task-badge '+bd[1]+'">'+bd[0]+'</span>';
@@ -1217,6 +1223,7 @@ var UI=(function(){
   }
 
   function renderTaskList(date){
+    try{
     var role=Role.get();var d=Store.get(date);var allTasks=Tasks.getAllTasks(date);
     var main=[],carry=[];
     for(var i=0;i<allTasks.length;i++){if(allTasks[i].carry)carry.push(allTasks[i]);else main.push(allTasks[i])}
@@ -1227,23 +1234,30 @@ var UI=(function(){
       html+=buildTaskHtml(carry,role);html+='</div>';
     }
     if(!html)html='<div style="text-align:center;padding:40px 20px;color:var(--text-l);font-size:15px">'+(role==='teacher'?'📭 暂无待审核的作业，学生们加油哦~':role==='parent'?'📭 暂无待确认的作业':'📭 今天还没有开始做作业呢，点击任务开始吧！')+'</div>';
-    $('taskList').innerHTML=html;
-    var items=$('taskList').querySelectorAll('.task-item');
-    for(var i=0;i<items.length;i++){
-      items[i].onclick=function(){
-        var tid=this.dataset.task;var isCarry=this.dataset.carry==='1';
-        if(isCarry)App.openTaskDetail(tid);
-        else App.openTaskDetail(parseInt(tid));
+    var list=$('taskList');
+    if(list){
+      list.innerHTML=html;
+      var items=list.querySelectorAll('.task-item');
+      for(var i=0;i<items.length;i++){
+        items[i].onclick=function(){
+          var tid=this.dataset.task;var isCarry=this.dataset.carry==='1';
+          if(isCarry)App.openTaskDetail(tid);
+          else App.openTaskDetail(parseInt(tid));
+        }
       }
     }
+    }catch(e){console.error('renderTaskList error:',e)}
   }
 
   function renderTaskDetail(date,tid){
+    try{
     var d=Store.get(date);var td=Tasks.getTaskData(date,tid);
-    if(!td){$('detailContent').innerHTML='<div style="text-align:center;padding:40px;color:var(--text-l)">任务数据不存在</div>';return}
+    var content=$('detailContent');
+    if(!td){if(content)content.innerHTML='<div style="text-align:center;padding:40px;color:var(--text-l)">任务数据不存在</div>';return}
     var isCarry=typeof tid==='string'&&tid.indexOf('carry_')===0;
-    var t=isCarry?{name:td.name+'（昨日延续）',icon:td.icon,iconBg:td.iconBg}:Tasks.LIST[parseInt(tid)-1];
-    var st=td.status;var role=Role.get();
+    var t=isCarry?{name:(td.name||'作业')+'（昨日延续）',icon:td.icon||'📄',iconBg:td.iconBg||'type-word'}:Tasks.LIST[parseInt(tid)-1];
+    if(!t)t={name:td.name||'作业',icon:'📄',iconBg:'type-word'};
+    var st=td.status||'not_started';var role=Role.get();
     var bd=badgeMap[st]||badgeMap['not_started'];
     var ic=document.getElementById('detailIcon');
     if(ic){ic.className='detail-icon '+t.iconBg;ic.textContent=t.icon;}
@@ -1335,6 +1349,7 @@ var UI=(function(){
 
     $('detailContent').innerHTML=html;
     bindDetailEvents(date,tid);
+    }catch(e){console.error('renderTaskDetail error:',e)}
   }
 
   function bindDetailEvents(date,tid){
