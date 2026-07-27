@@ -1,0 +1,12 @@
+{
+  "name": "xmhw-server",
+  "version": "1.0.0",
+  "description": "小米暑假作业保卫战 - 云端同步服务",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}
