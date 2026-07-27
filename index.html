@@ -435,10 +435,11 @@ var Store=(function(){
       try{
         var d=JSON.parse(raw);var def=getDefault(dk);
         for(var i=1;i<=5;i++){
+          if(!d.tasks[i]){d.tasks[i]=def.tasks[i];continue}
           if(!d.tasks[i].icon){d.tasks[i].icon=def.tasks[i].icon;d.tasks[i].iconBg=def.tasks[i].iconBg}
           if(d.tasks[i].teacherComment===undefined)d.tasks[i].teacherComment='';
           if(d.tasks[i].aiScore===undefined)d.tasks[i].aiScore=0;
-          if(d.tasks[i].maxPhotos===undefined)d.tasks[i].maxPhotos=d.tasks[i].id<=4?5:0;
+          if(d.tasks[i].maxPhotos===undefined)d.tasks[i].maxPhotos=(i<=4)?5:0;
           if(d.tasks[i].photos===undefined)d.tasks[i].photos=[];
         }
         if(d.battle.attackPopupShown===undefined)d.battle.attackPopupShown=false;
@@ -1148,39 +1149,47 @@ var UI=(function(){
     var hints={student:'<strong>👧 学生模式</strong> — 拍照上传作业，查看AI评分和老师反馈',teacher:'<strong>👩‍🏫 老师模式</strong> — 查看学生提交的作业，给予评语和审核',parent:'<strong>👨‍👩‍👧 家长模式</strong> — 查看老师已审核的作业，做最终确认'};
     var el=$('roleHint');if(el)el.innerHTML=hints[role]||hints.student;
     var secTitle=$('taskSectionTitle');
-    if(role==='teacher')secTitle.textContent='📋 待审核作业（老师）';
-    else if(role==='parent')secTitle.textContent='📋 待确认作业（家长）';
-    else secTitle.textContent='📋 每日作业任务';
+    if(secTitle){
+      if(role==='teacher')secTitle.textContent='📋 待审核作业（老师）';
+      else if(role==='parent')secTitle.textContent='📋 待确认作业（家长）';
+      else secTitle.textContent='📋 每日作业任务';
+    }
   }
 
   function renderDate(date){
     var dk=fmtDate(date);
-    $('dateText').textContent=dateLabel(dk);$('dateWeek').textContent=weekLabel(dk);
+    var el;
+    el=$('dateText');if(el)el.textContent=dateLabel(dk);
+    el=$('dateWeek');if(el)el.textContent=weekLabel(dk);
     var today=fmtDate(new Date());
-    $('prevDate').disabled=false;$('nextDate').disabled=(dk>=today);
+    el=$('prevDate');if(el)el.disabled=false;
+    el=$('nextDate');if(el)el.disabled=(dk>=today);
     var all=Store.getAll();if(all.indexOf(dk)===-1)all.push(dk);all.sort();
     var html='';
-    for(var i=0;i<all.length;i++){var d=all[i];var cls='';if(d===dk)cls='active';if(d===today)cls+=' today';var dt=parseDate(d);html+='<button class="date-pill '+cls+'" data-date="'+d+'">'+(dt.getMonth()+1)+'/'+dt.getDate()+'</button>'}
-    $('datePills').innerHTML=html;
-    var pills=$('datePills').querySelectorAll('.date-pill');
-    for(var i=0;i<pills.length;i++){pills[i].onclick=function(){App.switchDate(parseDate(this.dataset.date))}}
-    var active=$('datePills').querySelector('.date-pill.active');if(active)active.scrollIntoView({block:'nearest',inline:'center'})
+    for(var i=0;i<all.length;i++){var d=all[i];var cls='';if(d===dk)cls='active';if(d===today)cls+=' today';var dt=parseDate(d);if(isNaN(dt.getTime()))continue;html+='<button class="date-pill '+cls+'" data-date="'+d+'">'+(dt.getMonth()+1)+'/'+dt.getDate()+'</button>'}
+    el=$('datePills');if(el){
+      el.innerHTML=html;
+      var pills=el.querySelectorAll('.date-pill');
+      for(var j=0;j<pills.length;j++){pills[j].onclick=function(){App.switchDate(parseDate(this.dataset.date))}}
+      var active=el.querySelector('.date-pill.active');if(active)active.scrollIntoView({block:'nearest',inline:'center'})
+    }
   }
 
   function renderProgress(date){
     var p=Tasks.getProgress(date);
-    $('progressPct').textContent=p.percent+'%';
-    $('progressFill').style.width=p.percent+'%';
-    $('progressDetail').textContent=p.approved+'/'+p.total+' 任务审核通过';
+    var el;
+    el=$('progressPct');if(el)el.textContent=p.percent+'%';
+    el=$('progressFill');if(el)el.style.width=p.percent+'%';
+    el=$('progressDetail');if(el)el.textContent=p.approved+'/'+p.total+' 任务审核通过';
     var ps=PhoneControl.check(date);
-    var el=$('phoneStatus');el.className='phone-status '+ps.status;
+    el=$('phoneStatus');if(el){el.className='phone-status '+ps.status;
     if(ps.status==='unlocked')el.textContent='📱 手机已解锁';
     else if(ps.status==='class-time')el.textContent='🏓 乒乓球课时间';
-    else el.textContent='🔒 手机未解锁';
+    else el.textContent='🔒 手机未解锁';}
     // Sunshine earned today
     var sunTotal=0;var d=Store.get(date);
     for(var i=0;i<d.sunshine.history.length;i++){if(d.sunshine.history[i].type==='earn')sunTotal+=d.sunshine.history[i].amount}
-    $('sunshineEarned').textContent='☀️ 今日获得 '+sunTotal+' 阳光';
+    el=$('sunshineEarned');if(el)el.textContent='☀️ 今日获得 '+sunTotal+' 阳光';
   }
 
 
@@ -1237,10 +1246,10 @@ var UI=(function(){
     var st=td.status;var role=Role.get();
     var bd=badgeMap[st]||badgeMap['not_started'];
     var ic=document.getElementById('detailIcon');
-    ic.className='detail-icon '+t.iconBg;ic.textContent=t.icon;
-    $('detailName').textContent=t.name;
+    if(ic){ic.className='detail-icon '+t.iconBg;ic.textContent=t.icon;}
+    var el=$('detailName');if(el)el.textContent=t.name;
     var badgeEl=$('detailBadge');
-    badgeEl.textContent=bd[0];badgeEl.className='detail-badge '+bd[1];
+    if(badgeEl){badgeEl.textContent=bd[0];badgeEl.className='detail-badge '+bd[1];}
 
     var html='';
 
@@ -1499,6 +1508,7 @@ var App=(function(){
   var photoTaskId=null;
 
   function init(){
+    try{
     currentDate=new Date();
     // 云端同步初始化
     CloudSync.updateStatusUI();
@@ -1516,12 +1526,14 @@ var App=(function(){
     UI.renderTaskList(currentDate);
     bindEvents();
     PhoneControl.notify(currentDate);
+    }catch(e){console.error('Init error:',e);bindEvents();}
   }
 
   function bindEvents(){
-    $('prevDate').onclick=function(){var d=new Date(currentDate);d.setDate(d.getDate()-1);switchDate(d)};
-    $('nextDate').onclick=function(){var d=new Date(currentDate);d.setDate(d.getDate()+1);if(fmtDate(d)<=fmtDate(new Date()))switchDate(d)};
-    $('cameraInput').onchange=function(e){
+    var el;
+    el=$('prevDate');if(el)el.onclick=function(){var d=new Date(currentDate);d.setDate(d.getDate()-1);switchDate(d)};
+    el=$('nextDate');if(el)el.onclick=function(){var d=new Date(currentDate);d.setDate(d.getDate()+1);if(fmtDate(d)<=fmtDate(new Date()))switchDate(d)};
+    el=$('cameraInput');if(el)el.onchange=function(e){
       if(e.target.files&&e.target.files[0]&&photoTaskId){
         resizeImage(e.target.files[0],800,function(dataUrl){
           Tasks.uploadPhoto(currentDate,photoTaskId,dataUrl);
@@ -1531,9 +1543,9 @@ var App=(function(){
         });
       }
     };
-    $('modalOverlay').onclick=function(e){if(e.target===this)UI.hideModal()};
-    $('detailBack').onclick=function(){UI.switchPage('tasks');UI.renderTaskList(currentDate)};
-    $('headerBack').onclick=function(){UI.switchPage('tasks');UI.renderTaskList(currentDate)};
+    el=$('modalOverlay');if(el)el.onclick=function(e){if(e.target===this)UI.hideModal()};
+    el=$('detailBack');if(el)el.onclick=function(){UI.switchPage('tasks');UI.renderTaskList(currentDate)};
+    el=$('headerBack');if(el)el.onclick=function(){UI.switchPage('tasks');UI.renderTaskList(currentDate)};
 
     var roleBtns=document.querySelectorAll('.role-btn');
     for(var i=0;i<roleBtns.length;i++){
@@ -1593,11 +1605,13 @@ var App=(function(){
 
   var _cloudDebounce=null;
   function refreshAll(){
+    try{
     UI.renderProgress(currentDate);
     UI.renderTaskList(currentDate);
     UI.renderSunshine();
     UI.renderShop();
     UI.renderBattlefield();
+    }catch(e){console.error('Refresh error:',e)}
     // 自动云端同步（防抖 2 秒）
     if(CloudSync.isConfigured()){
       if(_cloudDebounce)clearTimeout(_cloudDebounce);
