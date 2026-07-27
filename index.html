@@ -318,7 +318,7 @@ body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;backgr
       </div>
       <div class="progress-detail" style="margin-top:4px">
         <span id="sunshineEarned">☀️ 今日获得 0 阳光</span>
-        <span class="family-status offline" id="familyStatus" onclick="CloudSync.showDiag()" style="display:none">☁️ 未同步</span>
+        <span class="family-status offline" id="familyStatus" onclick="CloudSync.showSetupUI()" style="display:none">☁️ 未同步</span>
       </div>
     </div>
   </div>
@@ -335,7 +335,6 @@ body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;backgr
       <div class="role-hint" id="roleHint"></div>
       <div class="section-title" id="taskSectionTitle">📋 每日作业任务</div>
       <div id="taskList"></div>
-      <div id="debugPanel" style="display:none;position:fixed;bottom:80px;left:12px;right:12px;max-height:200px;overflow:auto;background:rgba(0,0,0,.85);color:#0f0;font-size:11px;padding:10px;border-radius:8px;z-index:9999;white-space:pre-wrap"></div>
     </div>
 
     <!-- Page 2: 植物图鉴 -->
@@ -711,31 +710,38 @@ var CloudSync=(function(){
     var card=$('familySetupCard');var overlay=$('familySetup');var gistId=getGistId();
     if(gistId){
       card.innerHTML='<h2>👨‍👩‍👧 家庭同步</h2>'+
-        '<div class="sub">在其他设备输入此家庭码即可同步</div>'+
-        '<div class="family-code-display">'+gistId+'</div>'+
-        '<div style="font-size:12px;color:var(--text-l);margin:8px 0 16px">👆 长按复制，发到其他手机上。在其他手机上打开网站，点击「加入已有家庭」粘贴此码。</div>'+
+        '<div class="sub">在其他设备输入此家庭码即可加入</div>'+
+        '<div class="family-code-display" onclick="navigator.clipboard.writeText(this.innerText)" title="点击复制">'+gistId+'</div>'+
+        '<div style="font-size:12px;color:var(--text-l);margin:8px 0 16px">👆 点击复制家庭码，发到其他手机。<br>对方打开网站后，点击「加入已有家庭」粘贴此码。</div>'+
+        '<button class="btn-family btn-family-create" onclick="showDiag()" style="margin-bottom:6px">🔄 同步诊断</button>'+
         '<button class="btn-family btn-family-skip" style="color:var(--danger)" onclick="CloudSync.leaveFamily();CloudSync.showSetupUI();location.reload()">退出家庭</button>'+
         '<button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">关闭</button>';
     }else if(!hasToken()){
-      // 没有 token — 引导用户创建
-      card.innerHTML='<h2>🔑 首次设置</h2>'+
-        '<div class="sub">自动同步需要 GitHub Token（仅 gist 权限，完全免费）</div>'+
+      // 步骤1：设置 Token
+      card.innerHTML='<h2>🔑 第一步：设置同步密钥</h2>'+
+        '<div class="sub">需要一个 GitHub Token（免费、永不过期）</div>'+
         '<div style="margin:12px 0;font-size:13px;color:var(--text-l);line-height:1.6">'+
-        '1️⃣ 点击下方按钮打开 GitHub 创建 Token<br>'+
-        '2️⃣ Expiration 选 <b>No expiration</b>（永不过期）<br>'+
-        '3️⃣ 点 Generate token，复制生成的 Token<br>'+
-        '4️⃣ 粘贴到下方输入框</div>'+
+        '1\uFE0F\u20E3 点击下方按钮打开 GitHub<br>'+
+        '2\uFE0F\u20E3 Expiration 选 <b>No expiration</b><br>'+
+        '3\uFE0F\u20E3 只勾选 <b>gist</b> 这一个权限<br>'+
+        '4\uFE0F\u20E3 点 Generate token，复制 <b>ghp_</b> 开头的密钥<br>'+
+        '5\uFE0F\u20E3 粘贴到下方并保存</div>'+
         '<a href="https://github.com/settings/tokens/new?scopes=gist&description=xiaomi-homework-sync" target="_blank" style="display:block;text-align:center;padding:10px;background:#24292e;color:#fff;border-radius:8px;text-decoration:none;font-weight:700;margin:8px 0">🔗 打开 GitHub 创建 Token</a>'+
         '<input class="family-code-input" id="tokenInput" placeholder="粘贴 GitHub Token（ghp_开头）" autocomplete="off" style="margin-top:12px">'+
-        '<button class="btn-family btn-family-create" id="btnSaveToken">💾 保存 Token</button>'+
-        '<button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">暂不设置</button>';
+        '<button class="btn-family btn-family-create" id="btnSaveToken">💾 保存并下一步</button>'+
+        '<button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">暂不设置，仅本机使用</button>';
     }else{
-      card.innerHTML='<h2>👨‍👩‍👧 家庭同步</h2>'+
-        '<div class="sub">创建家庭后，爸爸、妈妈、老师的手机都能自动同步数据</div>'+
+      // 步骤2：创建或加入家庭
+      card.innerHTML='<h2>🏠 第二步：创建或加入家庭</h2>'+
+        '<div class="sub">一台手机创建，其他手机加入，数据自动同步</div>'+
+        '<div style="background:#FFF3E0;padding:12px;border-radius:8px;margin:12px 0;font-size:13px;line-height:1.6">'+
+        '<div style="font-weight:700;margin-bottom:6px">📱 主手机（创建者）：</div>'+
         '<button class="btn-family btn-family-create" id="btnCreate">🏠 创建新家庭</button>'+
-        '<div style="margin:12px 0;color:var(--text-l);font-size:13px">—— 或者 ——</div>'+
-        '<input class="family-code-input" id="joinCode" placeholder="粘贴家庭码（Gist ID）" autocomplete="off">'+
+        '<div style="margin:14px 0;border-top:1px dashed var(--border)"></div>'+
+        '<div style="font-weight:700;margin-bottom:6px">📱 其他手机（加入者）：</div>'+
+        '<input class="family-code-input" id="joinCode" placeholder="粘贴主手机发来的家庭码" autocomplete="off">'+
         '<button class="btn-family btn-family-join" id="btnJoin">🔗 加入已有家庭</button>'+
+        '</div>'+
         '<button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">暂不同步，仅本机使用</button>';
     }
     overlay.style.display='flex';
@@ -1640,15 +1646,7 @@ var App=(function(){
 })();
 
 document.addEventListener('DOMContentLoaded',function(){
-  window.__debugLogs=[];
-  function showDebug(msg){
-    window.__debugLogs.push(msg);
-    var panel=$('debugPanel');
-    if(panel){panel.style.display='block';panel.textContent=window.__debugLogs.slice(-20).join('\n')}
-    console.log(msg);
-  }
-  window.addEventListener('error',function(e){showDebug('ERROR: '+e.message+' at '+e.filename+':'+e.lineno)});
-  try{App.init();showDebug('App.init done')}catch(e){showDebug('INIT ERROR: '+e.message+'\n'+e.stack)}
+  try{App.init()}catch(e){console.error('INIT ERROR:',e.message,e.stack)}
 });
 </script>
 </body>
