@@ -335,6 +335,7 @@ body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;backgr
       <div class="role-hint" id="roleHint"></div>
       <div class="section-title" id="taskSectionTitle">📋 每日作业任务</div>
       <div id="taskList"></div>
+      <div id="debugPanel" style="display:none;position:fixed;bottom:80px;left:12px;right:12px;max-height:200px;overflow:auto;background:rgba(0,0,0,.85);color:#0f0;font-size:11px;padding:10px;border-radius:8px;z-index:9999;white-space:pre-wrap"></div>
     </div>
 
     <!-- Page 2: 植物图鉴 -->
@@ -1637,7 +1638,17 @@ var App=(function(){
   return{init:init,switchDate:switchDate,takePhoto:takePhoto,submitTask:submitTask,openTaskDetail:openTaskDetail,refreshAll:refreshAll,get currentDate(){return currentDate}};
 })();
 
-document.addEventListener('DOMContentLoaded',function(){App.init()});
+document.addEventListener('DOMContentLoaded',function(){
+  window.__debugLogs=[];
+  function showDebug(msg){
+    window.__debugLogs.push(msg);
+    var panel=$('debugPanel');
+    if(panel){panel.style.display='block';panel.textContent=window.__debugLogs.slice(-20).join('\n')}
+    console.log(msg);
+  }
+  window.addEventListener('error',function(e){showDebug('ERROR: '+e.message+' at '+e.filename+':'+e.lineno)});
+  try{App.init();showDebug('App.init done')}catch(e){showDebug('INIT ERROR: '+e.message+'\n'+e.stack)}
+});
 </script>
 </body>
 </html>
