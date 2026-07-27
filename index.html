@@ -507,21 +507,22 @@ var CloudSync=(function(){
 
   // 创建家庭 = 创建 GitHub Gist
   async function createFamily(){
-    var token=getToken();
-    var gistData={
-      description:'小米作业保卫战 - 家庭同步数据',
-      public:false,
-      files:{'sync-data.json':{content:JSON.stringify({familyCode:'HOME',createdAt:Date.now(),members:{},_version:1})}}
-    };
-    var r=await fetch(GIST_API,{
-      method:'POST',
-      headers:{'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json'},
-      body:JSON.stringify(gistData)
-    });
-    if(!r.ok){
-      if(r.status===401)throw new Error('Token 已过期，请更新 GitHub Token');
-      throw new Error('创建失败('+r.status+')，请检查网络');
-    }
+    try{
+      var token=getToken();
+      var gistData={
+        description:'小米作业保卫战 - 家庭同步数据',
+        public:false,
+        files:{'sync-data.json':{content:JSON.stringify({familyCode:'HOME',createdAt:Date.now(),members:{},_version:1})}}
+      };
+      var r=await fetch(GIST_API,{
+        method:'POST',
+        headers:{'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json'},
+        body:JSON.stringify(gistData)
+      });
+      if(!r.ok){
+        if(r.status===401)throw new Error('Token 已过期，请更新 GitHub Token');
+        throw new Error('创建失败('+r.status+')，请检查网络');
+      }
       var j=await r.json();
       var gistId=j.id;
       localStorage.setItem(KEY_GIST,gistId);
