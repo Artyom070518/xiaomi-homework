@@ -469,16 +469,25 @@ var Store=(function(){
 
 // ===== CloudSync Module (Pantry API) =====
 var CloudSync=(function(){
-  // Pantry API - 免费 JSON 存储，无需注册，永久可用
-  var PANTRY_API='https://getpantry.cloud/apiv1/pantry';
-  var KEY_FAMILY='xmhz2_family';
+  // GitHub Gist API — 永久免费，数据不会过期
+  // 读取用 raw URL（无需认证），写入用 API PATCH（需要 token）
+  var GIST_API='https://api.github.com/gists';
+  var RAW_PREFIX='https://gist.githubusercontent.com/Artyom070518';
+  var KEY_GIST='xmhz2_gistid';
+  var KEY_TOKEN='xmhz2_ghtoken';
   var KEY_DEVICE='xmhz2_device';
   var KEY_LASTSYNC='xmhz2_lastsync';
   var SYNC_INTERVAL=8000;
   var syncTimer=null;
   var _isSyncing=false;
 
-  function getFamilyCode(){return localStorage.getItem(KEY_FAMILY)||''}
+  // GitHub token — 用户需要手动创建（仅 gist 权限），存入 localStorage
+  // Token 创建链接: https://github.com/settings/tokens/new?scopes=gist&description=xiaomi-homework-sync
+  function getToken(){
+    return localStorage.getItem(KEY_TOKEN)||'';
+  }
+  function hasToken(){return !!getToken()}
+  function getGistId(){return localStorage.getItem(KEY_GIST)||''}
   function getDeviceId(){
     var id=localStorage.getItem(KEY_DEVICE);
     if(!id){id='dev_'+Date.now()+'_'+Math.random().toString(36).substr(2,6);localStorage.setItem(KEY_DEVICE,id)}
@@ -486,49 +495,72 @@ var CloudSync=(function(){
   }
   function getLastSync(){return parseInt(localStorage.getItem(KEY_LASTSYNC)||'0')}
   function setLastSync(ts){localStorage.setItem(KEY_LASTSYNC,String(ts))}
-  function isConfigured(){return !!getFamilyCode()}
+  function isConfigured(){return !!getGistId()}
 
-  // 生成 Pantry ID（基于家庭码）
-  function pantryId(){return getFamilyCode().toLowerCase()}
-  function pantryURL(basket){return PANTRY_API+'/'+pantryId()+'/basket/'+basket}
-
-  // 创建家庭（Pantry 自动创建）
+  // 创建家庭 = 创建 GitHub Gist
   async function createFamily(){
-    var code='';
-    var chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    for(var i=0;i<6;i++)code+=chars[Math.floor(Math.random()*chars.length)];
-    var url=PANTRY_API+'/'+code.toLowerCase()+'/basket/meta';
-    var r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({createdAt:Date.now(),members:{}})});
-    if(!r.ok)throw new Error('创建失败: '+r.status);
-    localStorage.setItem(KEY_FAMILY,code);
+    var token=getToken();
+    var gistData={
+      description:'小米作业保卫战 - 家庭同步数据',
+      public:false,
+      files:{'sync-data.json':{content:JSON.stringify({familyCode:'HOME',createdAt:Date.now(),members:{},_version:1})}}
+    };
+    var r=await fetch(GIST_API,{
+      method:'POST',
+      headers:{'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json'},
+      body:JSON.stringify(gistData)
+    });
+    if(!r.ok){
+      if(r.status===401)throw new Error('Token 已过期，请更新 GitHub Token');
+      throw new Error('创建失败('+r.status+')，请检查网络');
+    }
+    var j=await r.json();
+    var gistId=j.id;
+    localStorage.setItem(KEY_GIST,gistId);
     setLastSync(Date.now());
-    return code;
+    // 首次创建后立即推送本地数据
+    await push();
+    return gistId;
   }
 
-  // 加入家庭
-  async function joinFamily(code){
-    var url=PANTRY_API+'/'+code.toLowerCase()+'/basket/meta';
-    var r=await fetch(url);
-    if(!r.ok)throw new Error('家庭码不存在，请检查');
-    var meta=await r.json();
-    meta.members=meta.members||{};
-    meta.members[getDeviceId()]={joinedAt:Date.now()};
-    await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(meta)});
-    localStorage.setItem(KEY_FAMILY,code.toUpperCase());
+  // 加入家庭 = 通过 Gist ID 读取并验证
+  async function joinFamily(gistId){
+    gistId=gistId.trim();
+    // 通过 raw URL 读取验证 gist 存在
+    var rawURL=RAW_PREFIX+'/'+gistId+'/raw/sync-data.json';
+    var r=await fetch(rawURL);
+    if(!r.ok)throw new Error('家庭不存在，请检查家庭码（Gist ID）');
+    var data=await r.json();
+    if(!data.familyCode)throw new Error('无效的家庭数据');
+
+    // 更新成员列表（需要 token 写入）
+    var token=getToken();
+    data.members=data.members||{};
+    data.members[getDeviceId()]={joinedAt:Date.now()};
+    try{
+      await fetch(GIST_API+'/'+gistId,{
+        method:'PATCH',
+        headers:{'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json'},
+        body:JSON.stringify({files:{'sync-data.json':{content:JSON.stringify(data)}}})
+      });
+    }catch(e){/* 成员记录失败不影响加入 */}
+
+    localStorage.setItem(KEY_GIST,gistId);
     setLastSync(Date.now());
     return true;
   }
 
-  // 从云端拉取数据
+  // 从云端拉取数据（通过 raw URL，无需认证）
   async function pull(){
-    var code=getFamilyCode();if(!code)return false;
+    var gistId=getGistId();if(!gistId)return false;
     try{
-      var r=await fetch(pantryURL('data'));
+      var rawURL=RAW_PREFIX+'/'+gistId+'/raw/sync-data.json';
+      var r=await fetch(rawURL+'?t='+Date.now());
       if(!r.ok)return false;
       var cloudData=await r.json();
       var merged=false;
       for(var dk in cloudData){
-        if(dk==='_meta')continue;
+        if(dk==='familyCode'||dk==='createdAt'||dk==='members'||dk==='_version')continue;
         var cd=cloudData[dk];
         var localKey='xmhz2_'+dk;
         var localRaw=localStorage.getItem(localKey);
@@ -546,14 +578,21 @@ var CloudSync=(function(){
     }catch(e){console.log('Pull err:',e);return false}
   }
 
-  // 推送本地数据到云端
+  // 推送本地数据到云端（需要 token 写入）
   async function push(){
-    var code=getFamilyCode();if(!code)return false;
+    var gistId=getGistId();if(!gistId)return false;
     if(_isSyncing)return false;
     _isSyncing=true;
     try{
       var allDates=Store.getAll();
-      var data={_meta:{lastPush:Date.now(),device:getDeviceId()}};
+      // 先拉取远程数据做合并基准
+      var rawURL=RAW_PREFIX+'/'+gistId+'/raw/sync-data.json';
+      var remoteR=await fetch(rawURL+'?t='+Date.now());
+      var base={familyCode:'HOME',createdAt:Date.now(),members:{},_version:1};
+      if(remoteR.ok){
+        try{base=await remoteR.json()}catch(e){}
+      }
+      // 合并本地数据
       var P='xmhz2_';
       for(var i=0;i<allDates.length;i++){
         var dk=allDates[i];
@@ -561,23 +600,26 @@ var CloudSync=(function(){
         if(raw){
           var obj=JSON.parse(raw);
           obj._updatedAt=Date.now();
-          data[dk]=obj;
+          // 如果远程版本更新，保留远程的
+          if(base[dk]&&(base[dk]._updatedAt||0)>(obj._updatedAt||0))continue;
+          base[dk]=obj;
         }
       }
-      if(Object.keys(data).length<=1){_isSyncing=false;return false}
-      // 先获取远程数据合并再写入
-      var r=await fetch(pantryURL('data'));
-      var remote={};
-      if(r.ok){
-        try{remote=await r.json()}catch(e){}
-        // 合并：本地较新的保留
-        for(var rdk in remote){
-          if(rdk==='_meta')continue;
-          if(!data[rdk])data[rdk]=remote[rdk];
-          else if((remote[rdk]._updatedAt||0)>(data[rdk]._updatedAt||0))data[rdk]=remote[rdk];
-        }
+      base._version=(base._version||1)+1;
+      base.members=base.members||{};
+      base.members[getDeviceId()]={lastPush:Date.now()};
+
+      var token=getToken();
+      var r=await fetch(GIST_API+'/'+gistId,{
+        method:'PATCH',
+        headers:{'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','Content-Type':'application/json'},
+        body:JSON.stringify({files:{'sync-data.json':{content:JSON.stringify(base)}}})
+      });
+      if(!r.ok){
+        if(r.status===401)console.log('Push: token expired');
+        _isSyncing=false;
+        return false;
       }
-      await fetch(pantryURL('data'),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
       setLastSync(Date.now());
       _isSyncing=false;
       return true;
@@ -604,29 +646,69 @@ var CloudSync=(function(){
   }
 
   function leaveFamily(){
-    localStorage.removeItem(KEY_FAMILY);
+    localStorage.removeItem(KEY_GIST);
     localStorage.removeItem(KEY_LASTSYNC);
     stopAutoSync();
   }
 
+  // 更新 token
+  function updateToken(newToken){
+    if(newToken&&newToken.trim()){
+      localStorage.setItem(KEY_TOKEN,newToken.trim());
+      return true;
+    }
+    return false;
+  }
+
   // ===== UI =====
   function showSetupUI(){
-    var card=$('familySetupCard');var overlay=$('familySetup');var code=getFamilyCode();
-    if(code){
-      card.innerHTML='<h2>👨‍👩‍👧 家庭同步</h2><div class="sub">在其他设备输入此家庭码即可同步数据</div><div class="family-code-display">'+code+'</div><div style="font-size:13px;color:var(--text-l);margin:8px 0 16px">所有设备数据自动合并，以最新修改为准</div><button class="btn-family btn-family-skip" style="color:var(--danger)" onclick="CloudSync.leaveFamily();CloudSync.showSetupUI();location.reload()">退出家庭</button><button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">关闭</button>';
+    var card=$('familySetupCard');var overlay=$('familySetup');var gistId=getGistId();
+    if(gistId){
+      card.innerHTML='<h2>👨‍👩‍👧 家庭同步</h2>'+
+        '<div class="sub">在其他设备输入此家庭码即可同步</div>'+
+        '<div class="family-code-display">'+gistId+'</div>'+
+        '<div style="font-size:12px;color:var(--text-l);margin:8px 0 16px">👆 长按复制，发到其他手机上。在其他手机上打开网站，点击「加入已有家庭」粘贴此码。</div>'+
+        '<button class="btn-family btn-family-skip" style="color:var(--danger)" onclick="CloudSync.leaveFamily();CloudSync.showSetupUI();location.reload()">退出家庭</button>'+
+        '<button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">关闭</button>';
+    }else if(!hasToken()){
+      // 没有 token — 引导用户创建
+      card.innerHTML='<h2>🔑 首次设置</h2>'+
+        '<div class="sub">自动同步需要 GitHub Token（仅 gist 权限，完全免费）</div>'+
+        '<div style="margin:12px 0;font-size:13px;color:var(--text-l);line-height:1.6">'+
+        '1️⃣ 点击下方按钮打开 GitHub 创建 Token<br>'+
+        '2️⃣ Expiration 选 <b>No expiration</b>（永不过期）<br>'+
+        '3️⃣ 点 Generate token，复制生成的 Token<br>'+
+        '4️⃣ 粘贴到下方输入框</div>'+
+        '<a href="https://github.com/settings/tokens/new?scopes=gist&description=xiaomi-homework-sync" target="_blank" style="display:block;text-align:center;padding:10px;background:#24292e;color:#fff;border-radius:8px;text-decoration:none;font-weight:700;margin:8px 0">🔗 打开 GitHub 创建 Token</a>'+
+        '<input class="family-code-input" id="tokenInput" placeholder="粘贴 GitHub Token（ghp_开头）" autocomplete="off" style="margin-top:12px">'+
+        '<button class="btn-family btn-family-create" id="btnSaveToken">💾 保存 Token</button>'+
+        '<button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">暂不设置</button>';
     }else{
-      card.innerHTML='<h2>👨‍👩‍👧 家庭同步</h2><div class="sub">创建一个家庭码，爸爸、妈妈、老师的手机都能同步数据</div><button class="btn-family btn-family-create" id="btnCreate">🏠 创建新家庭</button><div style="margin:12px 0;color:var(--text-l);font-size:13px">—— 或者 ——</div><input class="family-code-input" id="joinCode" placeholder="输入家庭码" maxlength="6" autocomplete="off"><button class="btn-family btn-family-join" id="btnJoin">🔗 加入已有家庭</button><button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">暂不同步，仅本机使用</button>';
+      card.innerHTML='<h2>👨‍👩‍👧 家庭同步</h2>'+
+        '<div class="sub">创建家庭后，爸爸、妈妈、老师的手机都能自动同步数据</div>'+
+        '<button class="btn-family btn-family-create" id="btnCreate">🏠 创建新家庭</button>'+
+        '<div style="margin:12px 0;color:var(--text-l);font-size:13px">—— 或者 ——</div>'+
+        '<input class="family-code-input" id="joinCode" placeholder="粘贴家庭码（Gist ID）" autocomplete="off">'+
+        '<button class="btn-family btn-family-join" id="btnJoin">🔗 加入已有家庭</button>'+
+        '<button class="btn-family btn-family-skip" onclick="$(\'familySetup\').style.display=\'none\'">暂不同步，仅本机使用</button>';
     }
     overlay.style.display='flex';
     setTimeout(function(){
+      var btnSave=$('btnSaveToken');
+      if(btnSave)btnSave.onclick=function(){
+        var t=$('tokenInput').value.trim();
+        if(!t||!t.startsWith('ghp_')){toast('请输入有效的 GitHub Token（ghp_ 开头）');return}
+        CloudSync.updateToken(t);toast('Token 已保存！');
+        CloudSync.showSetupUI(); // 刷新 UI
+      };
       var btnC=$('btnCreate');if(btnC)btnC.onclick=async function(){
         btnC.textContent='创建中...';btnC.disabled=true;
-        try{var c=await CloudSync.createFamily();CloudSync.updateStatusUI();CloudSync.startAutoSync();$('familySetup').style.display='none';toast('家庭创建成功！码: '+c,3000)}catch(e){toast('创建失败，请检查网络');btnC.textContent='🏠 创建新家庭';btnC.disabled=false}
+        try{var c=await CloudSync.createFamily();CloudSync.updateStatusUI();CloudSync.startAutoSync();$('familySetup').style.display='none';toast('家庭创建成功！\n家庭码: '+c,4000)}catch(e){console.error(e);toast('创建失败: '+(e.message||'请检查网络或Token'));btnC.textContent='🏠 创建新家庭';btnC.disabled=false}
       };
       var btnJ=$('btnJoin');if(btnJ)btnJ.onclick=async function(){
-        var jc=$('joinCode').value.trim();if(!jc||jc.length<4){toast('请输入家庭码');return}
+        var jc=$('joinCode').value.trim();if(!jc||jc.length<20){toast('请粘贴完整的家庭码（Gist ID）');return}
         btnJ.textContent='加入中...';btnJ.disabled=true;
-        try{await CloudSync.joinFamily(jc);CloudSync.updateStatusUI();CloudSync.startAutoSync();var merged=await CloudSync.forceSync();$('familySetup').style.display='none';if(merged&&typeof App!=='undefined'&&App.refreshAll){App.refreshAll();toast('数据已同步 ☁️')}else{toast('已加入家庭！')}}catch(e){toast(e.message||'加入失败，请检查家庭码和网络');btnJ.textContent='🔗 加入已有家庭';btnJ.disabled=false}
+        try{await CloudSync.joinFamily(jc);CloudSync.updateStatusUI();CloudSync.startAutoSync();var merged=await CloudSync.forceSync();$('familySetup').style.display='none';if(merged&&typeof App!=='undefined'&&App.refreshAll){App.refreshAll();toast('数据已同步 ☁️')}else{toast('已加入家庭！')}}catch(e){console.error(e);toast(e.message||'加入失败，请检查家庭码');btnJ.textContent='🔗 加入已有家庭';btnJ.disabled=false}
       };
     },100);
   }
@@ -641,8 +723,8 @@ var CloudSync=(function(){
   }
 
   return{
-    isConfigured:isConfigured,getFamilyCode:getFamilyCode,getDeviceId:getDeviceId,
-    createFamily:createFamily,joinFamily:joinFamily,
+    isConfigured:isConfigured,getGistId:getGistId,getDeviceId:getDeviceId,hasToken:hasToken,
+    createFamily:createFamily,joinFamily:joinFamily,updateToken:updateToken,
     pull:pull,push:push,sync:sync,forceSync:forceSync,
     startAutoSync:startAutoSync,stopAutoSync:stopAutoSync,leaveFamily:leaveFamily,
     showSetupUI:showSetupUI,updateStatusUI:updateStatusUI
