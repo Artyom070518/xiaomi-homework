@@ -550,14 +550,27 @@ var CloudSync=(function(){
     return true;
   }
 
-  // 从云端拉取数据（通过 raw URL，无需认证）
+  // 从云端拉取数据（通过 API 获取最新版本，避免 raw URL 缓存）
   async function pull(){
     var gistId=getGistId();if(!gistId)return false;
     try{
-      var rawURL=RAW_PREFIX+'/'+gistId+'/raw/sync-data.json';
-      var r=await fetch(rawURL+'?t='+Date.now());
-      if(!r.ok)return false;
-      var cloudData=await r.json();
+      // 通过 API 获取 gist 元数据，拿到最新的 raw_url
+      var r=await fetch(GIST_API+'/'+gistId+'?t='+Date.now());
+      if(!r.ok){
+        // API 不行就 fallback 到 raw URL
+        var rawURL=RAW_PREFIX+'/'+gistId+'/raw/sync-data.json';
+        r=await fetch(rawURL+'?t='+Date.now());
+        if(!r.ok)return false;
+        var cloudData=await r.json();
+      }else{
+        var j=await r.json();
+        var files=j.files||{};
+        var file=files['sync-data.json'];
+        if(!file||!file.raw_url)return false;
+        var rawR=await fetch(file.raw_url+'?t='+Date.now());
+        if(!rawR.ok)return false;
+        var cloudData=await rawR.json();
+      }
       var merged=false;
       for(var dk in cloudData){
         if(dk==='familyCode'||dk==='createdAt'||dk==='members'||dk==='_version')continue;
@@ -585,13 +598,20 @@ var CloudSync=(function(){
     _isSyncing=true;
     try{
       var allDates=Store.getAll();
-      // 先拉取远程数据做合并基准
-      var rawURL=RAW_PREFIX+'/'+gistId+'/raw/sync-data.json';
-      var remoteR=await fetch(rawURL+'?t='+Date.now());
+      // 先拉取远程数据做合并基准（通过 API 获取最新版本）
       var base={familyCode:'HOME',createdAt:Date.now(),members:{},_version:1};
-      if(remoteR.ok){
-        try{base=await remoteR.json()}catch(e){}
-      }
+      try{
+        var remoteR=await fetch(GIST_API+'/'+gistId+'?t='+Date.now());
+        if(remoteR.ok){
+          var rj=await remoteR.json();
+          var rfiles=rj.files||{};
+          var rfile=rfiles['sync-data.json'];
+          if(rfile&&rfile.raw_url){
+            var rr=await fetch(rfile.raw_url+'?t='+Date.now());
+            if(rr.ok)base=await rr.json();
+          }
+        }
+      }catch(e){}
       // 合并本地数据
       var P='xmhz2_';
       for(var i=0;i<allDates.length;i++){
@@ -626,9 +646,11 @@ var CloudSync=(function(){
     }catch(e){console.log('Push err:',e);_isSyncing=false;return false}
   }
 
+  var _onDataMerged=null;
+
   async function sync(){
     if(!isConfigured())return;
-    try{await push();await pull()}catch(e){}
+    try{await push();var merged=await pull();if(merged&&_onDataMerged)_onDataMerged()}catch(e){}
   }
 
   function startAutoSync(){
@@ -636,6 +658,9 @@ var CloudSync=(function(){
     sync();
     syncTimer=setInterval(sync,SYNC_INTERVAL);
   }
+
+  // 注册数据合并回调 — App 层调用，当 pull 检测到新数据时自动刷新 UI
+  function onDataMerged(cb){_onDataMerged=cb}
 
   function stopAutoSync(){if(syncTimer){clearInterval(syncTimer);syncTimer=null}}
 
@@ -727,6 +752,7 @@ var CloudSync=(function(){
     createFamily:createFamily,joinFamily:joinFamily,updateToken:updateToken,
     pull:pull,push:push,sync:sync,forceSync:forceSync,
     startAutoSync:startAutoSync,stopAutoSync:stopAutoSync,leaveFamily:leaveFamily,
+    onDataMerged:onDataMerged,
     showSetupUI:showSetupUI,updateStatusUI:updateStatusUI
   }
 })();
@@ -1430,6 +1456,8 @@ var App=(function(){
     currentDate=new Date();
     // 云端同步初始化
     CloudSync.updateStatusUI();
+    // 注册自动刷新回调：当 sync 检测到新数据时自动刷新 UI
+    CloudSync.onDataMerged(function(){refreshAll()});
     if(CloudSync.isConfigured()){
       CloudSync.startAutoSync();
       CloudSync.forceSync().then(function(merged){
