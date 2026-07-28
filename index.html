@@ -493,6 +493,14 @@ var CloudSync=(function(){
   function getToken(){
     return localStorage.getItem(KEY_TOKEN)||'';
   }
+  // 统一生成带认证的请求头 — secret gist 的所有读写都需要 token
+  function authHeaders(extra){
+    var h={'Accept':'application/vnd.github+json'};
+    var token=getToken();
+    if(token)h['Authorization']='Bearer '+token;
+    if(extra)for(var k in extra)h[k]=extra[k];
+    return h;
+  }
   function hasToken(){return !!getToken()}
   function getGistId(){return localStorage.getItem(KEY_GIST)||''}
   function getDeviceId(){
@@ -533,18 +541,26 @@ var CloudSync=(function(){
     }catch(e){_lastError=e.message||'创建异常';throw e}
   }
 
-  // 加入家庭 = 通过 Gist ID 读取并验证
+  // 加入家庭 = 通过 Gist ID 读取并验证（secret gist 必须带 token）
   async function joinFamily(gistId){
     gistId=gistId.trim();
-    // 通过 raw URL 读取验证 gist 存在
-    var rawURL=RAW_PREFIX+'/'+gistId+'/raw/sync-data.json';
-    var r=await fetch(rawURL);
-    if(!r.ok)throw new Error('家庭不存在，请检查家庭码（Gist ID）');
-    var data=await r.json();
+    var token=getToken();
+    if(!token)throw new Error('请先设置 GitHub Token');
+    // 通过 API 带认证读取，验证 gist 存在
+    var r=await fetch(GIST_API+'/'+gistId+'?t='+Date.now(),{headers:authHeaders()});
+    if(!r.ok){
+      if(r.status===404)throw new Error('家庭不存在，请检查家庭码（Gist ID）');
+      throw new Error('读取失败('+r.status+')，请检查网络');
+    }
+    var j=await r.json();
+    var files=j.files||{};
+    var file=files['sync-data.json'];
+    if(!file||!file.content)throw new Error('无效的家庭数据');
+    var data;
+    try{data=JSON.parse(file.content)}catch(e){throw new Error('家庭数据格式错误')}
     if(!data.familyCode)throw new Error('无效的家庭数据');
 
     // 更新成员列表（需要 token 写入）
-    var token=getToken();
     data.members=data.members||{};
     data.members[getDeviceId()]={joinedAt:Date.now()};
     try{
@@ -560,26 +576,26 @@ var CloudSync=(function(){
     return true;
   }
 
-  // 从云端拉取数据（通过 API 获取最新版本，避免 raw URL 缓存）
+  // 从云端拉取数据 — 所有请求带 token，直接从 API 返回的 content 读取，绕过 CDN 缓存
   async function pull(){
     var gistId=getGistId();if(!gistId)return false;
     try{
-      // 通过 API 获取 gist 元数据，拿到最新的 raw_url
-      var r=await fetch(GIST_API+'/'+gistId+'?t='+Date.now());
-      if(!r.ok){
-        // API 不行就 fallback 到 raw URL
-        var rawURL=RAW_PREFIX+'/'+gistId+'/raw/sync-data.json';
-        r=await fetch(rawURL+'?t='+Date.now());
-        if(!r.ok)return false;
-        var cloudData=await r.json();
-      }else{
+      var r=await fetch(GIST_API+'/'+gistId+'?t='+Date.now(),{headers:authHeaders()});
+      var cloudData=null;
+      if(r.ok){
         var j=await r.json();
         var files=j.files||{};
         var file=files['sync-data.json'];
-        if(!file||!file.raw_url)return false;
-        var rawR=await fetch(file.raw_url+'?t='+Date.now());
-        if(!rawR.ok)return false;
-        var cloudData=await rawR.json();
+        if(file&&file.content){
+          try{cloudData=JSON.parse(file.content)}catch(e){cloudData=null}
+        }
+      }
+      // API 失败则 fallback 到 raw URL（也带 token）
+      if(!cloudData){
+        var rawURL=RAW_PREFIX+'/'+gistId+'/raw/sync-data.json';
+        var rawR=await fetch(rawURL+'?t='+Date.now(),{headers:authHeaders()});
+        if(!rawR.ok){_lastPullOk=false;_lastError='拉取失败('+rawR.status+')';return false}
+        cloudData=await rawR.json();
       }
       var merged=false;
       for(var dk in cloudData){
@@ -609,17 +625,16 @@ var CloudSync=(function(){
     _isSyncing=true;
     try{
       var allDates=Store.getAll();
-      // 先拉取远程数据做合并基准（通过 API 获取最新版本）
+      // 先拉取远程数据做合并基准（带 token 读取 secret gist）
       var base={familyCode:'HOME',createdAt:Date.now(),members:{},_version:1};
       try{
-        var remoteR=await fetch(GIST_API+'/'+gistId+'?t='+Date.now());
+        var remoteR=await fetch(GIST_API+'/'+gistId+'?t='+Date.now(),{headers:authHeaders()});
         if(remoteR.ok){
           var rj=await remoteR.json();
           var rfiles=rj.files||{};
           var rfile=rfiles['sync-data.json'];
-          if(rfile&&rfile.raw_url){
-            var rr=await fetch(rfile.raw_url+'?t='+Date.now());
-            if(rr.ok)base=await rr.json();
+          if(rfile&&rfile.content){
+            try{base=JSON.parse(rfile.content)}catch(e){}
           }
         }
       }catch(e){}
